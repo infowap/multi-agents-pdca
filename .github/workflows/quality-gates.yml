@@ -1,0 +1,81 @@
+name: Multi-Agents Quality Gates
+
+on:
+  pull_request:
+    branches:
+      - "**"
+  workflow_dispatch:
+
+jobs:
+  validate-quality-gates:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate framework structure and gates
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "[1/6] Validando estrutura minima..."
+          required_files=(
+            ".mult-agents/orchestrator/orchestrator.md"
+            ".mult-agents/orchestrator/directives.md"
+            ".mult-agents/orchestrator/routing-rules.md"
+            ".mult-agents/orchestrator/quality-gates.md"
+            ".mult-agents/orchestrator/scm-rules.md"
+            ".mult-agents/agents/Rafael-GITOPS.md"
+          )
+
+          for file in "${required_files[@]}"; do
+            if [[ ! -f "$file" ]]; then
+              echo "Arquivo obrigatorio ausente: $file"
+              exit 1
+            fi
+          done
+
+          echo "[2/6] Verificando extensoes legadas..."
+          legacy_count=$(find .mult-agents -type f -name "*.m" | wc -l | tr -d ' ')
+          if [[ "$legacy_count" != "0" ]]; then
+            echo "Foram encontrados arquivos .m. Use apenas .md."
+            find .mult-agents -type f -name "*.m"
+            exit 1
+          fi
+
+          echo "[3/6] Verificando gate de publicacao SCM..."
+          if ! grep -qi "Publicacao SCM validada" .mult-agents/orchestrator/quality-gates.md; then
+            echo "Gate de publicacao SCM nao encontrado em quality-gates.md"
+            exit 1
+          fi
+
+          echo "[4/6] Verificando PR template..."
+          if [[ ! -f ".github/PULL_REQUEST_TEMPLATE.md" ]]; then
+            echo "PULL_REQUEST_TEMPLATE.md nao encontrado"
+            exit 1
+          fi
+
+          echo "[5/6] Validando mudancas de story/feature quando ha mudanca de codigo..."
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            git fetch --no-tags origin "${{ github.base_ref }}":"${{ github.base_ref }}"
+            changed_files=$(git diff --name-only "${{ github.base_ref }}"...HEAD)
+
+            echo "Arquivos alterados:"
+            echo "$changed_files"
+
+            code_changes=$(echo "$changed_files" | grep -Ev "^(\.mult-agents/|\.github/)" || true)
+            if [[ -n "$code_changes" ]]; then
+              story_changes=$(echo "$changed_files" | grep -E "^\.mult-agents/story/" || true)
+              feature_changes=$(echo "$changed_files" | grep -E "^\.mult-agents/features/" || true)
+
+              if [[ -z "$story_changes" || -z "$feature_changes" ]]; then
+                echo "Quando houver mudanca de codigo, atualize ao menos 1 story e 1 feature."
+                exit 1
+              fi
+            fi
+          fi
+
+          echo "[6/6] Validacao concluida com sucesso."
